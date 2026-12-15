@@ -172,6 +172,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "pytelegrambotapi" },
+    { name = "python-dotenv" },
 ]
 
 [package.dev-dependencies]
@@ -181,7 +182,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pytelegrambotapi", specifier = ">=4.38.0" }]
+requires-dist = [
+    { name = "pytelegrambotapi", specifier = ">=4.38.0" },
+    { name = "python-dotenv", specifier = ">=1.2.4" },
+]
 
 [package.metadata.requires-dev]
 dev = [
@@ -304,6 +308,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ba/2f/c9e1daad3b56f71c43c38b60de65edcc9424d8946f02291a2c451ad3f883/pytelegrambotapi-4.38.0.tar.gz", hash = "sha256:f32667d28113aab2fa16de67656242ce05a1dbf7a01eda0d55453bef9d2695e3", size = 1472202, upload-time = "2026-12-05T08:48:42.891Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e4/ee/fbbc280cc8bf7d363b2653c01f002c327b08ad61ee6b3d3650ece3633863/pytelegrambotapi-4.38.0-py3-none-any.whl", hash = "sha256:1841fb6a919ee71e60f6e60b96d65f3da492c7304bafad6afbeb90cf36e9c238", size = 362212, upload-time = "2026-12-05T08:48:41.327Z" },
+]
+
+[[package]]
+name = "python-dotenv"
+version = "1.2.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/74/26/2fbeedb218a787a5eea551c7532cac4e009f83d689dd2faa0d0353473f86/python_dotenv-1.2.4.tar.gz", hash = "sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0", size = 60824, upload-time = "2026-10-01T05:36:10Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl", hash = "sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc", size = 23266, upload-time = "2026-10-01T05:36:08.633Z" },
 ]
 
 [[package]]
