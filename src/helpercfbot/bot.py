@@ -51,6 +51,7 @@ def take(message):
         )
     else:
         bot.send_message(chat_id=ADMIN_ID, text=message.text + "\n\n" + set_caption)
+    bot.send_message(chat_id=message.chat.id, text="Ваш тейк был отправлен!")
 
 
 bot.infinity_polling()
