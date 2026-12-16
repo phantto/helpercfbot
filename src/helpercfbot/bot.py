@@ -17,6 +17,7 @@ if not TOKEN:
 ADMIN_ID = os.getenv("ADMIN_ID")
 bot = telebot.TeleBot(TOKEN)
 user_support_state = {}
+user_addbot_state = {}
 
 bot.set_my_commands([
     BotCommand("start", "Главное меню"),
@@ -54,13 +55,14 @@ def send_temp_message(chat_id: int, text: str, delay: int = 5):
 
 @bot.callback_query_handler(func=lambda call: call.data == "btn_addbot_pressed")
 def addbot(call):
-#    bot.answer_callback_query(call.id, text="Кнопка сработала!")
+    user_support_state[call.from_user.id] = True
     bot.edit_message_text(
         chat_id=call.message.chat.id,
         message_id=call.message.message_id,
         text="Чтобы добавить бота, следуйте по плану:\n1. Перейдите в @BotFather\n2. Отправьте команду /newbot или перейдите в мини-приложение\n3. Следуйте за инструкциями\n4. Скопируйте токен в формате 12345:6789ABCDEF\n5. Отправьте его сюда\n\nПеред отправкой токена, убедитесь, что бот отключен от таких сервисов, как Livegram и т.д."
     )
-
+def get_token_():
+    pass
 @bot.callback_query_handler(func=lambda call: call.data == "btn_support_pressed")
 def support(call):
     user_support_state[call.from_user.id] = True
