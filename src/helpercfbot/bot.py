@@ -96,4 +96,5 @@ def send_question(message):
         send_temp_message(chat_id=message.chat.id, text="Сообщение было отправлено!", delay=4)
 
 
-bot.infinity_polling()
+def run():
+    bot.infinity_polling()
