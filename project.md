@@ -10,11 +10,11 @@ flowchart
     b[приветствие
     кнопки] --> menu --> m["Главное меню"] --> addbot
     m["Главное меню"] --> l[list\nmybots]
-    commands --> addbot --> bot --> settings
+    commands --> addbot --> bot
     commands --> l[list\nmybots] --> bots --> bot --> settings
     commands --> support --> send_question
     commands --> subscription
-    addbot -- no other services (Livegram and etc) --> get_token
+    addbot -- no other services (Livegram and etc) --> get_token --> set_script --> bot
     bot --> stats --> users --> return
     settings --> broadcast --> get_broadcast --> send_broadcast
     settings --> off_bot --> d["are you sure?"]
