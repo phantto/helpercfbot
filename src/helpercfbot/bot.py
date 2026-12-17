@@ -45,19 +45,19 @@ bot.set_my_commands([
     func=lambda m: m.from_user.id != ADMIN_ID and m.from_user.id in banned_users,
     content_types=["text", "photo", "video", "animation", "document", "voice", "audio", "video_note", "sticker"],
 )
-def block_banned_msg(m):
+def ban_msg(m):
     bot.send_message(m.chat.id, "Вы заблокированы в этом боте.")
 
 @bot.callback_query_handler(func=lambda c: c.from_user.id != ADMIN_ID and c.from_user.id in banned_users)
-def block_banned_cb(c):
+def ban_buttons(c):
     bot.answer_callback_query(c.id, "Вы заблокированы в этом боте.", show_alert=True)
 
 @bot.message_handler(commands=["ban", "unban", "banlist"], func=lambda m: m.from_user.id == ADMIN_ID)
 def ban_system(m):
     if m.text.startswith("/banlist"):
         rows = banlist()
-        text = "\n".join(f"• `{u}`" + (f" — {r}" if r else "") for u, r in rows)
-        return bot.reply_to(m, f"**Баны ({len(rows)}):**\n{text}" if rows else "Список банов пуст.", parse_mode="Markdown")
+        text = "\n".join(f"- `{u}`" + (f" — {r}" if r else "") for u, r in rows)
+        return bot.reply_to(m, f"**Список забаненных пользователей ({len(rows)}):\n**\n{text}" if rows else "Список банов пуст.", parse_mode="Markdown")
 
     is_ban = m.text.startswith("/ban")
     match = re.search(r"\b(\d{5,15})\b", f"{m.text} {getattr(m.reply_to_message, 'text', '')}")
@@ -88,7 +88,7 @@ def pages(chat_id: int, user_id: int, page: str, message_id: int | None = None):
             text="Добавить бота", callback_data="btn_addbot_pressed"
         )
         btn_support = types.InlineKeyboardButton(
-            text="Обратиться в поддержку", callback_data="btn_support_pressed"
+            text="Поддержка", callback_data="btn_support_pressed"
         )
 
         markup.add(btn_addbot, btn_support)
@@ -222,7 +222,7 @@ def get_token(message):
     ],
 )
 def send_question(message):
-    from_ = f"от: @{message.from_user.username or 'no user'} | ID: {message.from_user.id}"
+    from_ = f"от: {'@' +message.from_user.username or 'no user'}, id: {message.from_user.id}"
     supports_caption = message.content_type in [
         "photo",
         "video",
@@ -230,19 +230,19 @@ def send_question(message):
         "document",
         "audio",
     ]
-    set_caption = ""
+    set_caption = "#поддержка"
     if user_support_state.get(message.from_user.id):
         bot.send_message(chat_id=ADMIN_ID, text=from_)
         if supports_caption:
             if message.caption:
-                caption_ = f"{message.caption}\n\n{set_caption}"
+                caption_ = f"{'<blockquote>'  + message.caption + '</blockquote>'}\n\n{set_caption}"
             else:
                 caption_ = f"{set_caption}"
             bot.copy_message(
-                chat_id=ADMIN_ID, from_chat_id=message.chat.id, message_id=message.message_id, caption=caption_
+                chat_id=ADMIN_ID, from_chat_id=message.chat.id, message_id=message.message_id, caption=caption_, parse_mode="HTML"
             )
         else:
-            bot.send_message(chat_id=ADMIN_ID, text=message.text + "\n\n" + set_caption)
+            bot.send_message(chat_id=ADMIN_ID, text='<blockquote>' + message.text + '</blockquote>' + "\n\n" + set_caption, parse_mode="HTML")
         send_temp_message(chat_id=message.chat.id, text="Сообщение было отправлено!", delay=4)
 
 def run():
