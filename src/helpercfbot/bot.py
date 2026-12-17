@@ -9,12 +9,15 @@ from telebot.apihelper import ApiTelegramException
 from telebot.types import BotCommand
 
 apihelper.ENABLE_MIDDLEWARE = True
+apihelper.SESSION_TIME_TO_LIVE = 5 * 60
+apihelper._get_req_session().headers.update({"Connection": "close"})
 
 from helpercfbot.child_bot import (
     add_child_bot,
     ban_status,
     banlist,
     banned_users,
+    get_user_bots,
     start_all_child_bots,
     stop_all_child_bots,
 )
@@ -32,7 +35,7 @@ user_support_state :dict = {}
 user_addbot_state: dict = {}
 user_nav: dict[int, list[str]] = {}
 received_tokens: list[str] = []
-
+support_tickets: dict[int, tuple[int, int]] = {}
 
 bot.set_my_commands([
     BotCommand("start", "Главное меню"),
@@ -90,8 +93,11 @@ def pages(chat_id: int, user_id: int, page: str, message_id: int | None = None):
         btn_support = types.InlineKeyboardButton(
             text="Поддержка", callback_data="btn_support_pressed"
         )
+        btn_mybots = types.InlineKeyboardButton(
+            text="Мои боты", callback_data="btn_mybots_pressed"
+        )
 
-        markup.add(btn_addbot, btn_support)
+        markup.add(btn_addbot, btn_mybots, btn_support)
         text = "<i><b>ConfHelper</b> - конструктор тейк ботов для ваших кф</i>"
         parse_mode = "HTML"
 
@@ -106,6 +112,27 @@ def pages(chat_id: int, user_id: int, page: str, message_id: int | None = None):
         markup = get_back_keyboard()
         text = "Если у вас возникли вопросы, отправьте сообщение сюда и ожидайте ответа!"
         parse_mode = None
+
+    elif page == "mybots":
+        bots = get_user_bots(user_id)
+        markup = types.InlineKeyboardMarkup(row_width=1)
+        markup.add()
+
+        if bots:
+            for bot_id, username in bots:
+                label = f"@{username}" if username else f"id: {bot_id}"
+                markup.add(
+                    types.InlineKeyboardButton(
+                        text=label,
+                        callback_data=f"bot:{bot_id}",
+                    )
+                )
+
+        markup.add(
+            types.InlineKeyboardButton(text="Назад", callback_data="btn_back_pressed")
+        )
+        text = "<b>Выберите бота:</b>"
+        parse_mode = "HTML"
 
     else:
         return
@@ -142,11 +169,6 @@ def start(message):
     user_nav[user_id] = ["start"]
     pages(message.chat.id, user_id, "start")
 
-@bot.message_handler(commands=['ban'])
-def ban(message):
-    user_id = message.from_user.id
-
-
 def send_temp_message(chat_id: int, text: str, delay: int = 5):
     sent_msg = bot.send_message(chat_id=chat_id, text=text)
     def _delete():
@@ -162,6 +184,14 @@ def addbot(call):
     select_page(
         call.message.chat.id, call.from_user.id, "addbot", call.message.message_id
     )
+
+@bot.callback_query_handler(func=lambda call: call.data == "btn_mybots_pressed")
+def mybots(call):
+    bot.answer_callback_query(call.id)
+    select_page(
+        call.message.chat.id, call.from_user.id, "mybots", call.message.message_id
+    )
+
 
 @bot.callback_query_handler(func=lambda call: call.data == "btn_support_pressed")
 def support(call):
@@ -209,6 +239,40 @@ def get_token(message):
             )
 
 @bot.message_handler(
+    func=lambda m: m.from_user.id == ADMIN_ID and m.reply_to_message is not None,
+    content_types=["text", "photo", "video", "animation", "document", "voice", "audio", "video_note", "sticker"],
+)
+def support_reply(message):
+    if message.text and message.text.startswith("/"):
+        return
+
+    replied_id = message.reply_to_message.message_id
+    ticket = support_tickets.get(replied_id)
+    target_user_id, user_msg_id = ticket if ticket else (None, None)
+
+    if not target_user_id:
+        reply_text = message.reply_to_message.text or ""
+        if "id: " in reply_text:
+            raw_id = reply_text.split("id: ", 1)[1].strip().split()[0]
+            if raw_id.isdigit():
+                target_user_id = int(raw_id)
+    if not target_user_id:
+        return bot.reply_to(message, text="Не удалось определить получателя.")
+
+    try:
+        bot.copy_message(
+            chat_id=target_user_id,
+            from_chat_id=message.chat.id,
+            message_id=message.message_id,
+            reply_to_message_id=user_msg_id,
+            allow_sending_without_reply=True,
+        )
+        send_temp_message(message.chat.id, "Сообщение отправлено!", delay=3)
+    except ApiTelegramException:
+        bot.reply_to(message, "Пользователь заблокировал бота.")
+
+
+@bot.message_handler(
     func=lambda message: user_support_state.get(message.from_user.id, False),
     content_types=[
         "text",
@@ -222,7 +286,8 @@ def get_token(message):
     ],
 )
 def send_question(message):
-    from_ = f"от: {'@' +message.from_user.username or 'no user'}, id: {message.from_user.id}"
+    username = f"@{message.from_user.username}" if message.from_user.username else "no user"
+    from_ = f"от: {username}, id: {message.from_user.id}"
     supports_caption = message.content_type in [
         "photo",
         "video",
@@ -230,19 +295,25 @@ def send_question(message):
         "document",
         "audio",
     ]
+    user_id = message.from_user.id
+    user_msg_id = message.message_id
+
     set_caption = "#поддержка"
     if user_support_state.get(message.from_user.id):
-        bot.send_message(chat_id=ADMIN_ID, text=from_)
+        header = bot.send_message(chat_id=ADMIN_ID, text=from_)
+        support_tickets[header.message_id] = (user_id, user_msg_id)
+        
         if supports_caption:
             if message.caption:
                 caption_ = f"{'<blockquote>'  + message.caption + '</blockquote>'}\n\n{set_caption}"
             else:
                 caption_ = f"{set_caption}"
-            bot.copy_message(
+            sent = bot.copy_message(
                 chat_id=ADMIN_ID, from_chat_id=message.chat.id, message_id=message.message_id, caption=caption_, parse_mode="HTML"
             )
         else:
-            bot.send_message(chat_id=ADMIN_ID, text='<blockquote>' + message.text + '</blockquote>' + "\n\n" + set_caption, parse_mode="HTML")
+            sent = bot.send_message(chat_id=ADMIN_ID, text='<blockquote>' + message.text + '</blockquote>' + "\n\n" + set_caption, parse_mode="HTML")
+        support_tickets[sent.message_id] = (user_id, user_msg_id)
         send_temp_message(chat_id=message.chat.id, text="Сообщение было отправлено!", delay=4)
 
 def run():

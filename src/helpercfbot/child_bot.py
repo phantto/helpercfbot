@@ -65,6 +65,15 @@ def ban_status(uid: int, ban: bool, reason: str | None = None) -> bool:
         s.commit()
         return True
 
+def get_user_bots(owner_id: int) -> list[tuple[int, str]]:
+    with SessionLocal() as session:
+        rows = (
+            session.query(ManagedBot.id, ManagedBot.bot_username)
+            .filter_by(owner_id=owner_id)
+            .all()
+        )
+        return [(bot_id, username) for bot_id, username in rows]
+
 def banlist() -> list[tuple[int, str | None]]:
     with SessionLocal() as s:
         return s.query(BannedUser.user_id, BannedUser.reason).all()
@@ -96,7 +105,7 @@ def start_child_bot(token: str, username: str) -> None:
         def poll():
             try:
                 print(f"Запуск @{username}...\n")
-                child_bot.infinity_polling()
+                child_bot.infinity_polling(timeout=20, long_polling_timeout=10)
             except Exception as e:
                 print(f"Ошибка в @{username}: {e}")
             finally:
