@@ -1,7 +1,6 @@
-import threading
+import asyncio
 from datetime import UTC, datetime
 
-import telebot
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -15,6 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from telebot.apihelper import ApiTelegramException
+from telebot.async_telebot import AsyncTeleBot
 
 from helpercfbot.func_child_bot import child_bot_func
 
@@ -79,71 +79,82 @@ def banlist() -> list[tuple[int, str | None]]:
         return s.query(BannedUser.user_id, BannedUser.reason).all()
 
 running_bots: dict[str, tuple[telebot.TeleBot, threading.Thread]] = {}
-registry_lock = threading.Lock()
+registry_lock = asyncio.Lock()
 
-def build_child_bot(token: str, username: str):
-    child = telebot.TeleBot(token)
+async def build_child_bot(token: str, username: str):
+    child = AsyncTeleBot(token)
 
     stats = {
         "username": username,
         "welcome": "пр\n\n",
     }
 
-    child_bot_func(child, stats)
+    await child_bot_func(child, stats)
 
     return child
 
-def start_child_bot(token: str, username: str) -> None:
-    with registry_lock:
+async def start_child_bot(token: str, username: str) -> None:
+    async with registry_lock:
         if token in running_bots:
             _, existing_thread = running_bots[token]
             if existing_thread.is_alive():
                 return
 
-        child_bot = build_child_bot(token, username)
+        child_bot = await build_child_bot(token, username)
 
-        def poll():
+        async def poll():
             try:
                 print(f"Запуск @{username}...\n")
-                child_bot.infinity_polling(timeout=20, long_polling_timeout=10)
+                await child_bot.infinity_polling(timeout=20, long_polling_timeout=10,skip_pending=True)
+            except asyncio.CancelledError:
+                pass
             except Exception as e:
                 print(f"Ошибка в @{username}: {e}")
             finally:
+                await child_bot.close_session()
                 print(f"Бот @{username} остановлен.")
 
-        # 3. Создаём и запускаем фоновый поток
-        thread = threading.Thread(target=poll, name=f"bot-{username}", daemon=True)
-        running_bots[token] = (child_bot, thread)
-        thread.start()
+        task = asyncio.create_task(poll(), name=f"bot-{username}")
+        running_bots[token] = (child_bot, task)
 
-def start_all_child_bots():
+async def start_all_child_bots():
     Base.metadata.create_all(engine)
-    with SessionLocal() as session:
-        active_bots = (
-            session.execute(
-                select(ManagedBot).where(ManagedBot.is_active == True)
+    def _load_active():
+        with SessionLocal() as session:
+            return (
+                session.execute(
+                    select(ManagedBot.token, ManagedBot.bot_username).where(
+                        ManagedBot.is_active == True
+                    )
+                )
+                .all()
             )
-            .scalars()
-            .all()
-        )
 
-    for b in active_bots:
-        start_child_bot(b.token, b.bot_username)
+    active_bots = await asyncio.to_thread(_load_active) or []
+    for token, username in active_bots:
+        await start_child_bot(token, username)
 
-def stop_all_child_bots():
-    with registry_lock:
+async def stop_all_child_bots():
+    async with registry_lock:
         entries = list(running_bots.values())
         running_bots.clear()
 
-    for child_bot, _ in entries:
-        child_bot.stop_polling()
+    tasks = []
+    for _, task in entries:
+        task.cancel()
+        tasks.append(task)
 
-def add_child_bot(new_token: str, owner_id: int) -> tuple[bool, str]:
-    temp_bot = telebot.TeleBot(new_token)
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+async def add_child_bot(new_token: str, owner_id: int) -> tuple[bool, str]:
+    temp_bot = AsyncTeleBot(new_token)
     try:
-        bot_info = temp_bot.get_me()
+        bot_info = await temp_bot.get_me()
     except ApiTelegramException:
         return False, "Неправильный токен"
+    finally:
+        await temp_bot.close_session()
 
     with SessionLocal() as session:
         existing = session.execute(
@@ -172,5 +183,6 @@ def add_child_bot(new_token: str, owner_id: int) -> tuple[bool, str]:
 
         session.commit()
 
-    start_child_bot(new_token, bot_info.username)
+    await asyncio.to_thread(_save_bot)
+    await start_child_bot(new_token, username)
     return True, "Бот добавлен"
