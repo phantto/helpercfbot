@@ -20,7 +20,7 @@ flowchart
     settings --> off_bot --> d["are you sure?"]
     settings --> on_bot --> off_bot
     settings --> return --> l["list\nmybots"]
-    settings --> ban --> unban
+    settings --> ban_list --> b["ban\nunban"]
     settings --> unban
     settings --> welcome_message --> add_welcome_message --> delete_welcome_message
     welcome_message --> delete_welcome_message

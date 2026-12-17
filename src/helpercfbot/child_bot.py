@@ -1,9 +1,22 @@
 import threading
+from datetime import UTC, datetime
 
 import telebot
-from sqlalchemy import BigInteger, Boolean, Integer, String, create_engine, or_, select
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    DateTime,
+    Integer,
+    String,
+    create_engine,
+    or_,
+    select,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from telebot.apihelper import ApiTelegramException
+
+from helpercfbot.func_child_bot import child_bot_func
 
 #from helpercfbot.func_child_bot import
 
@@ -26,7 +39,35 @@ class ManagedBot(Base):
     token: Mapped[str] = mapped_column(String, unique=True)             # Токен от @BotFather
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)      # Флаг: запускать ли бота при старте
 
-Base.metadata.create_all(engine)
+class BannedUser(Base):
+    __tablename__ = "bannedusers"
+
+    user_id = Column(BigInteger, primary_key=True)
+    reason = Column(String, nullable=True)
+    banned_at = Column(DateTime, default=lambda: datetime.now(UTC))
+
+Base.metadata.create_all(bind=engine)
+
+with SessionLocal() as _s:
+    banned_users: set[int] = {uid for (uid,) in _s.query(BannedUser.user_id).all()}
+
+def ban_status(uid: int, ban: bool, reason: str | None = None) -> bool:
+    with SessionLocal() as s:
+        rec = s.query(BannedUser).filter_by(user_id=uid).first()
+        if ban and not rec:
+            s.add(BannedUser(user_id=uid, reason=reason))
+            banned_users.add(uid)
+        elif not ban and rec:
+            s.delete(rec)
+            banned_users.discard(uid)
+        else:
+            return False
+        s.commit()
+        return True
+
+def banlist() -> list[tuple[int, str | None]]:
+    with SessionLocal() as s:
+        return s.query(BannedUser.user_id, BannedUser.reason).all()
 
 running_bots: dict[str, tuple[telebot.TeleBot, threading.Thread]] = {}
 registry_lock = threading.Lock()
@@ -34,9 +75,12 @@ registry_lock = threading.Lock()
 def build_child_bot(token: str, username: str):
     child = telebot.TeleBot(token)
 
-    @child.message_handler(commands=["start"])
-    def child_start(message):
-        child.send_message(message.chat.id, text=welcome_message +"<blockquote>Бот создан с помощью <b>@helpercfbot</b></blockquote>", parse_mode="HTML")
+    stats = {
+        "username": username,
+        "welcome": "пр\n\n",
+    }
+
+    child_bot_func(child, stats)
 
     return child
 
@@ -52,7 +96,7 @@ def start_child_bot(token: str, username: str) -> None:
         def poll():
             try:
                 print(f"Запуск @{username}...\n")
-                child_bot.infinity_polling(logger_level=None)
+                child_bot.infinity_polling()
             except Exception as e:
                 print(f"Ошибка в @{username}: {e}")
             finally:

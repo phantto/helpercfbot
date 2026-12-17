@@ -1,14 +1,20 @@
 import os
+import re
 import threading
 
 import telebot
 from dotenv import load_dotenv
-from telebot import types
+from telebot import apihelper, types
 from telebot.apihelper import ApiTelegramException
 from telebot.types import BotCommand
 
+apihelper.ENABLE_MIDDLEWARE = True
+
 from helpercfbot.child_bot import (
     add_child_bot,
+    ban_status,
+    banlist,
+    banned_users,
     start_all_child_bots,
     stop_all_child_bots,
 )
@@ -24,7 +30,9 @@ ADMIN_ID = int(os.getenv("ADMIN_ID"))
 bot = telebot.TeleBot(TOKEN)
 user_support_state :dict = {}
 user_addbot_state: dict = {}
+user_nav: dict[int, list[str]] = {}
 received_tokens: list[str] = []
+
 
 bot.set_my_commands([
     BotCommand("start", "Главное меню"),
@@ -33,24 +41,111 @@ bot.set_my_commands([
     # BotCommand("help", "Помощь"),
 ])
 
+@bot.message_handler(
+    func=lambda m: m.from_user.id != ADMIN_ID and m.from_user.id in banned_users,
+    content_types=["text", "photo", "video", "animation", "document", "voice", "audio", "video_note", "sticker"],
+)
+def block_banned_msg(m):
+    bot.send_message(m.chat.id, "Вы заблокированы в этом боте.")
+
+@bot.callback_query_handler(func=lambda c: c.from_user.id != ADMIN_ID and c.from_user.id in banned_users)
+def block_banned_cb(c):
+    bot.answer_callback_query(c.id, "Вы заблокированы в этом боте.", show_alert=True)
+
+@bot.message_handler(commands=["ban", "unban", "banlist"], func=lambda m: m.from_user.id == ADMIN_ID)
+def ban_system(m):
+    if m.text.startswith("/banlist"):
+        rows = banlist()
+        text = "\n".join(f"• `{u}`" + (f" — {r}" if r else "") for u, r in rows)
+        return bot.reply_to(m, f"**Баны ({len(rows)}):**\n{text}" if rows else "Список банов пуст.", parse_mode="Markdown")
+
+    is_ban = m.text.startswith("/ban")
+    match = re.search(r"\b(\d{5,15})\b", f"{m.text} {getattr(m.reply_to_message, 'text', '')}")
+    if not match or (uid := int(match.group(1))) == ADMIN_ID:
+        return bot.reply_to(m, "Укажите ID или ответьте на сообщение с ID.")
+
+    parts = m.text.split(maxsplit=2)
+    reason = parts[2] if is_ban and len(parts) == 3 and not m.reply_to_message else None
+    if ban_status(uid, is_ban, reason):
+        user_support_state[uid] = False
+        user_addbot_state[uid] = False
+        bot.reply_to(m, f"{'Забанен' if is_ban else 'Разбанен'}: `{uid}`", parse_mode="Markdown")
+    else:
+        bot.reply_to(m, "Статус не изменён.")
+
+def get_back_keyboard() -> types.InlineKeyboardMarkup:
+    markup = types.InlineKeyboardMarkup()
+    markup.add(types.InlineKeyboardButton(text="Назад", callback_data="btn_back_pressed"))
+    return markup
+
+def pages(chat_id: int, user_id: int, page: str, message_id: int | None = None):
+    user_support_state[user_id] = False
+    user_addbot_state[user_id] = False
+
+    if page == "start":
+        markup = types.InlineKeyboardMarkup()
+        btn_addbot = types.InlineKeyboardButton(
+            text="Добавить бота", callback_data="btn_addbot_pressed"
+        )
+        btn_support = types.InlineKeyboardButton(
+            text="Обратиться в поддержку", callback_data="btn_support_pressed"
+        )
+
+        markup.add(btn_addbot, btn_support)
+        text = "<i><b>ConfHelper</b> - конструктор тейк ботов для ваших кф</i>"
+        parse_mode = "HTML"
+
+    elif page == "addbot":
+        user_addbot_state[user_id] = True
+        markup = get_back_keyboard()
+        text = "Чтобы добавить бота, следуйте по плану:\n1. Перейдите в @BotFather\n2. Отправьте команду /newbot или перейдите в мини-приложение\n3. Следуйте за инструкциями\n4. Скопируйте токен в формате 12345:6789ABCDEF\n5. Отправьте его сюда\n\nПеред отправкой токена, убедитесь, что бот отключен от таких сервисов, как Livegram и т.д."
+        parse_mode = None
+
+    elif page == "support":
+        user_support_state[user_id] = True
+        markup = get_back_keyboard()
+        text = "Если у вас возникли вопросы, отправьте сообщение сюда и ожидайте ответа!"
+        parse_mode = None
+
+    else:
+        return
+
+    if message_id is not None:
+        bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=message_id,
+            text=text,
+            parse_mode=parse_mode,
+            reply_markup=markup,
+        )
+    else:
+        bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            parse_mode=parse_mode,
+            reply_markup=markup,
+        )
+
+def select_page(chat_id: int, user_id: int, page: str, message_id: int | None = None):
+    history = user_nav.setdefault(user_id, ["start"])
+    if not history or history[-1] != page:
+        history.append(page)
+    pages(chat_id, user_id, page, message_id)
+
 @bot.message_handler(commands=['help'])
 def send_help(message):
     bot.send_message(message.chat.id, "Список команд:\n/start - запустить бота\n/help - список команд, помощь")
 
 @bot.message_handler(commands=['start'])
 def start(message):
-    markup = types.InlineKeyboardMarkup()
-    user_support_state[message.from_user.id] = False
-    user_addbot_state[message.from_user.id] = False
+    user_id = message.from_user.id
+    user_nav[user_id] = ["start"]
+    pages(message.chat.id, user_id, "start")
 
-    btn_addbot = types.InlineKeyboardButton(
-        text="Добавить бота", callback_data="btn_addbot_pressed"
-    )
-    btn_support = types.InlineKeyboardButton(
-        text="Обратиться в поддержку", callback_data="btn_support_pressed"
-    )
-    markup.add(btn_addbot, btn_support)
-    bot.send_message(message.chat.id, "<i><b>ConfHelper</b> - конструктор тейк ботов для ваших кф</i>", parse_mode="HTML", reply_markup=markup)
+@bot.message_handler(commands=['ban'])
+def ban(message):
+    user_id = message.from_user.id
+
 
 def send_temp_message(chat_id: int, text: str, delay: int = 5):
     sent_msg = bot.send_message(chat_id=chat_id, text=text)
@@ -64,14 +159,30 @@ def send_temp_message(chat_id: int, text: str, delay: int = 5):
 @bot.callback_query_handler(func=lambda call: call.data == "btn_addbot_pressed")
 def addbot(call):
     bot.answer_callback_query(call.id)
-    user_addbot_state[call.from_user.id] = True
-    user_support_state[call.from_user.id] = False
-    bot.edit_message_text(
-        chat_id=call.message.chat.id,
-        message_id=call.message.message_id,
-        text="Чтобы добавить бота, следуйте по плану:\n1. Перейдите в @BotFather\n2. Отправьте команду /newbot или перейдите в мини-приложение\n3. Следуйте за инструкциями\n4. Скопируйте токен в формате 12345:6789ABCDEF\n5. Отправьте его сюда\n\nПеред отправкой токена, убедитесь, что бот отключен от таких сервисов, как Livegram и т.д."
+    select_page(
+        call.message.chat.id, call.from_user.id, "addbot", call.message.message_id
     )
-@bot.message_handler(func=lambda message: not user_support_state.get(message.from_user.id))
+
+@bot.callback_query_handler(func=lambda call: call.data == "btn_support_pressed")
+def support(call):
+    bot.answer_callback_query(call.id)
+    select_page(
+        call.message.chat.id, call.from_user.id, "support", call.message.message_id
+    )
+
+@bot.callback_query_handler(func=lambda call: call.data == "btn_back_pressed")
+def back(call):
+    bot.answer_callback_query(call.id)
+    user_id = call.from_user.id
+    history = user_nav.get(user_id, ["start"])
+
+    if len(history) > 1:
+        history.pop()
+
+    previous_page = history[-1]
+    pages(call.message.chat.id, user_id, previous_page, call.message.message_id)
+
+@bot.message_handler(func=lambda message: user_addbot_state.get(message.from_user.id, False))
 def get_token(message):
     if user_addbot_state.get(message.from_user.id):
         if message.text.strip().count(':') == 1:
@@ -97,18 +208,21 @@ def get_token(message):
                 text="Токен неправильный.\nПосмотрите инструкцию выше и отправьте еще раз",
             )
 
-@bot.callback_query_handler(func=lambda call: call.data == "btn_support_pressed")
-def support(call):
-    user_support_state[call.from_user.id] = True
-    bot.edit_message_text(
-        chat_id=call.message.chat.id,
-        message_id=call.message.message_id,
-        text="Если у вас возникли вопросы, отправьте сообщение сюда и ожидайте ответа!"
-    )
-
-@bot.message_handler(func=lambda message: not user_addbot_state.get(message.from_user.id), content_types=["text", "photo", "video", "animation", "document", "voice", "audio", "video_note"])
+@bot.message_handler(
+    func=lambda message: user_support_state.get(message.from_user.id, False),
+    content_types=[
+        "text",
+        "photo",
+        "video",
+        "animation",
+        "document",
+        "voice",
+        "audio",
+        "video_note",
+    ],
+)
 def send_question(message):
-    from_ = f"от: @{message.from_user.username or message.from_user.id}"
+    from_ = f"от: @{message.from_user.username or 'no user'} | ID: {message.from_user.id}"
     supports_caption = message.content_type in [
         "photo",
         "video",
@@ -131,11 +245,10 @@ def send_question(message):
             bot.send_message(chat_id=ADMIN_ID, text=message.text + "\n\n" + set_caption)
         send_temp_message(chat_id=message.chat.id, text="Сообщение было отправлено!", delay=4)
 
-
 def run():
     start_all_child_bots()
     print("ConfHelper запущен")
     try:
-        bot.infinity_polling()
+        bot.infinity_polling(timeout=60, long_polling_timeout=30)
     finally:
         stop_all_child_bots()
